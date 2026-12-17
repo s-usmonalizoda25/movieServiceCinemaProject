@@ -48,7 +48,7 @@ func main() {
 
 	repo := repository.NewMovieRepository(dbPool)
 	svc := service.New(repo, myLogger.Logger)
-	movieServer := server.New(myLogger.Logger, svc.(*service.Service))
+	movieServer := server.New(myLogger.Logger, svc)
 
 	grpcServer := grpc.NewServer()
 	moviepb.RegisterMovieServiceServer(grpcServer, movieServer)
@@ -73,9 +73,16 @@ func main() {
 
 	myLogger.Info("shutting down server...")
 
-	_, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancelShutdown()
-
-	grpcServer.GracefulStop()
+	// GracefulStop ждёт текущие запросы; если они зависли — через 10 секунд обрываем.
+	stopped := make(chan struct{})
+	go func() {
+		grpcServer.GracefulStop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		grpcServer.Stop()
+	}
 	myLogger.Info("server stopped")
 }
